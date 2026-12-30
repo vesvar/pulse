@@ -1,0 +1,64 @@
+name: Выпустить Pulse
+on:
+  workflow_dispatch:
+    inputs:
+      notes:
+        description: "Что изменилось? Разделяйте пункты знаком |"
+        required: true
+        type: string
+      version:
+        description: "Версия (оставьте пустой для автоматического выбора)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: pulse-release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: windows-latest
+    timeout-minutes: 12
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Choose next version and prepare release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED: ${{ inputs.version }}
+          NOTES: ${{ inputs.notes }}
+        run: |
+          $tags = @(gh api "repos/$env:GITHUB_REPOSITORY/tags?per_page=100" --paginate --jq '.[].name')
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot list release tags' }
+          $version = ./tools/next-version.ps1 -Tags $tags -Requested $env:REQUESTED
+          "RELEASE_VERSION=$version" | Add-Content $env:GITHUB_ENV
+          $items = @($env:NOTES.Split('|') | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+          if ($items.Count -eq 0) { throw 'Enter at least one change.' }
+          $items | ForEach-Object { "- $_" } | Set-Content release-notes.txt -Encoding utf8
+
+      - name: Test updater
+        run: ./tests/run.ps1
+
+      - name: Build Windows x64 release
+        run: |
+          ./src/build.ps1 -Version $env:RELEASE_VERSION -Repository $env:GITHUB_REPOSITORY -Output ./dist/Pulse.exe
+          $sha = (Get-FileHash ./dist/Pulse.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$sha  Pulse.exe" | Set-Content ./dist/SHA256SUMS.txt -Encoding ascii
+
+      - name: Publish stable release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "v$env:RELEASE_VERSION"
+          gh release create $tag ./dist/Pulse.exe ./dist/SHA256SUMS.txt ./LICENSE --target $env:GITHUB_SHA --latest --title "Pulse $env:RELEASE_VERSION" --notes-file release-notes.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Release failed' }
+          "[$tag](https://github.com/$env:GITHUB_REPOSITORY/releases/tag/$tag)" | Add-Content $env:GITHUB_STEP_SUMMARY

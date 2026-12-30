@@ -1,0 +1,16 @@
+/dist/
+/Pulse.exe
+*.ini
+*.pdb
+*.bak
+*.tmp
+*.old
+*.log
+*.pfx
+*.key
+.env
+.vs/
+bin/
+obj/
+Thumbs.db
+Desktop.ini
