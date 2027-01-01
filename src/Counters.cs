@@ -8,6 +8,7 @@ internal sealed unsafe class Counters : IDisposable
     [DllImport("pdh.dll", CharSet=CharSet.Unicode)] static extern uint PdhAddEnglishCounterW(IntPtr q, string path, IntPtr user, out IntPtr c);
     [DllImport("pdh.dll")] static extern uint PdhCollectQueryData(IntPtr q);
     [DllImport("pdh.dll")] static extern uint PdhCloseQuery(IntPtr q);
+    [DllImport("pdh.dll")] static extern uint PdhRemoveCounter(IntPtr c);
     [DllImport("pdh.dll")] static extern uint PdhGetFormattedCounterArrayW(IntPtr c,uint format,ref uint bytes,out uint count,IntPtr data);
     [DllImport("pdh.dll")] static extern uint PdhGetFormattedCounterValue(IntPtr c,uint format, IntPtr type, out Value result);
     struct Value { public uint status; public double number; }
@@ -16,6 +17,21 @@ internal sealed unsafe class Counters : IDisposable
     IntPtr query, buffer;
     uint capacity;
     public IntPtr perf, mhz, idle, bytes, engines;
+    public IntPtr ids, cpuByProcess, ramByProcess;
+    bool captureProcesses;
+    public void ProcessCounters(bool enabled) {
+        if(query==IntPtr.Zero || captureProcesses==enabled) return;
+        captureProcesses=enabled;
+        if(enabled) {
+            ids=Add(@"\Process(*)\ID Process");
+            cpuByProcess=Add(@"\Process(*)\% Processor Time");
+            ramByProcess=Add(@"\Process(*)\Working Set - Private");
+        } else {
+            foreach(var c in new[]{ids,cpuByProcess,ramByProcess})
+                if(c!=IntPtr.Zero) PdhRemoveCounter(c);
+            ids=cpuByProcess=ramByProcess=IntPtr.Zero;
+        }
+    }
     public Counters() {
         if (PdhOpenQueryW(null,IntPtr.Zero,out query)!=0) return;
         perf = Add(@"\Processor Information(_Total)\% Processor Performance");

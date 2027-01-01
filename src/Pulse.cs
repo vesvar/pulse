@@ -98,6 +98,8 @@ sealed partial class Pulse : ApplicationContext
     readonly string[] corners={"Справа внизу","Слева внизу","Справа вверху","Слева вверху"};
     readonly DisplayOptions display=new DisplayOptions();
     readonly LoadHistory history=new LoadHistory();
+    readonly ReplayBuffer replay=new ReplayBuffer();
+    ReplayWindow replayWindow;
     readonly System.Diagnostics.Stopwatch clock=System.Diagnostics.Stopwatch.StartNew();
     int corner=0, opacity=0, zoom=100, interval=1000;
     string monitor="";
@@ -140,8 +142,31 @@ sealed partial class Pulse : ApplicationContext
     }
     void Toggle() {
         hidden=!hidden;
-        if(hidden) history.Clear();
+        if(hidden) {
+            history.Clear();
+            if(replayWindow!=null) replayWindow.Close();
+        }
+        ResetReplay();
         Repaint();
+    }
+    void ResetReplay() {
+        replay.Clear();
+        sensors.TrackProcesses(!hidden && !display.PrivateMode);
+        if(replayWindow!=null) {
+            replayWindow.ReadingsChanged();
+            replayWindow.Refresh();
+        }
+    }
+    void OpenReplay() {
+        if(hidden) return;
+        if(replayWindow==null) {
+            replayWindow=new ReplayWindow(replay,icon);
+            replayWindow.FormClosed+=delegate {replayWindow=null;};
+            replayWindow.Show();
+        } else {
+            if(replayWindow.WindowState==FormWindowState.Minimized) replayWindow.WindowState=FormWindowState.Normal;
+            replayWindow.Activate();
+        }
     }
     const string RunKey=@"Software\Microsoft\Windows\CurrentVersion\Run";
     const string RunName="Pulse";
@@ -203,11 +228,14 @@ sealed partial class Pulse : ApplicationContext
         }
         var privacy=Group("Режим для стрима");
         privacy.Checked=display.PrivateMode;
-        privacy.Click+=delegate {display.PrivateMode=!display.PrivateMode; Save();};
+        privacy.Click+=delegate {display.PrivateMode=!display.PrivateMode; ResetReplay(); Save();};
     }
     void BuildMenu() {
         while(menu.Items.Count>0) menu.Items[0].Dispose();
         Group(hidden ? "Показать виджет" : "Скрыть виджет").Click+=delegate {Toggle();};
+        var playback=Group("Повтор нагрузки…");
+        playback.Enabled=!hidden;
+        playback.Click+=delegate {OpenReplay();};
         menu.Items.Add(new ToolStripSeparator());
         DisplayMenu();
         menu.Items.Add(new ToolStripSeparator());
@@ -251,15 +279,20 @@ sealed partial class Pulse : ApplicationContext
         tray.Icon=icon; tray.ContextMenuStrip=menu;
         tray.BalloonTipClicked+=delegate { if(available!=null) CheckRelease(true); };
         tray.MouseDoubleClick+=delegate(object sender,MouseEventArgs e) { if(e.Button==MouseButtons.Left) Toggle(); };
+        tray.MouseClick+=delegate(object sender,MouseEventArgs e) { if(e.Button==MouseButtons.Middle) OpenReplay(); };
         tray.Visible=true;
         sensors=new Sensors();
+        sensors.TrackProcesses(!display.PrivateMode);
         window.FormClosed+=delegate {ExitThread();};
         timer.Interval=650;
         timer.Tick+=delegate {
             timer.Interval=interval;
             if(hidden) return;
             rows=sensors.Sample();
-            history.Record(rows,clock.Elapsed.TotalSeconds);
+            double time=clock.Elapsed.TotalSeconds;
+            history.Record(rows,time);
+            replay.Add(sensors.Frame(rows,time));
+            if(replayWindow!=null) replayWindow.ReadingsChanged();
             Repaint();
         };
         timer.Start();
@@ -268,6 +301,7 @@ sealed partial class Pulse : ApplicationContext
     protected override void Dispose(bool disposing) {
         if(disposing) {
             closing=true;
+            if(replayWindow!=null) replayWindow.Dispose();
             updateTimer.Dispose(); timer.Dispose(); tray.Visible=false; tray.Dispose(); menu.Dispose();
             window.Dispose(); sensors.Dispose(); icon.Dispose();
         }

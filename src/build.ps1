@@ -1,10 +1,14 @@
 [CmdletBinding()]
 param(
-    [string]$Version = (Get-Content -LiteralPath "$PSScriptRoot\..\VERSION" -Raw).Trim(),
+    [string]$Version = '',
     [string]$Repository = '',
-    [string]$Output = "$PSScriptRoot\..\Pulse.exe"
+    [string]$Output = ''
 )
 $ErrorActionPreference = 'Stop'
+if (-not $PSBoundParameters.ContainsKey('Version')) {
+    $Version = (Get-Content -LiteralPath "$PSScriptRoot\..\VERSION" -Raw).Trim()
+}
+if (-not $PSBoundParameters.ContainsKey('Output')) { $Output = "$PSScriptRoot\..\Pulse.exe" }
 if ($Version -cnotmatch '\A(0|[1-9]\d{0,4})\.(0|[1-9]\d{0,4})\.(0|[1-9]\d{0,4})\z' -or
     ($Version.Split('.') | Where-Object { [int]$_ -gt 65534 })) {
     throw 'Expected a three-part version, e.g. 1.2.0 (each part must be 0..65534).'

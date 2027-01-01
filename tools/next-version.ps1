@@ -1,6 +1,9 @@
 [CmdletBinding()]
-param([string[]]$Tags=@(), [string]$Requested='', [string]$First=(Get-Content -Raw -LiteralPath "$PSScriptRoot\..\VERSION").Trim())
+param([string[]]$Tags=@(), [string]$Requested='', [string]$First='')
 $ErrorActionPreference = 'Stop'
+if (-not $PSBoundParameters.ContainsKey('First')) {
+    $First = (Get-Content -Raw -LiteralPath "$PSScriptRoot\..\VERSION").Trim()
+}
 $highest = [version]'0.0.0'
 foreach ($tag in $Tags) {
     if ($tag -cmatch '^v([0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5})$') {

@@ -46,6 +46,16 @@ sealed class Sensors : IDisposable
     [DllImport("kernel32.dll")] static extern bool GetSystemTimes(out long idle, out long kernel, out long user);
     long prevIdle, prevTotal;
     readonly Counters pdh=new Counters();
+    ProcessStats processes;
+    public void TrackProcesses(bool enabled) {
+        if(enabled==(processes!=null)) return;
+        pdh.ProcessCounters(enabled);
+        if(processes!=null) processes.Clear();
+        processes=enabled ? new ProcessStats() : null;
+    }
+    public ReplayFrame Frame(List<Row> rows,double time) {
+        return ReplayFrame.Capture(time,DateTime.Now,rows,processes,cards);
+    }
     readonly List<Gpu> cards=Gpu.Find();
     readonly Dictionary<string,Gpu> byId = new Dictionary<string,Gpu>(StringComparer.OrdinalIgnoreCase);
     readonly Dictionary<string,long[]> netBytes = new Dictionary<string,long[]>();
@@ -88,6 +98,11 @@ sealed class Sensors : IDisposable
         double sum;
         gpu.Engines.TryGetValue(engine,out sum);
         gpu.Engines[engine]=sum+value;
+        if(processes!=null && value>0 && key.StartsWith("pid_",StringComparison.Ordinal) && pos>4) {
+            int pid;
+            if(int.TryParse(key.Substring(4,pos-4),out pid))
+                processes.AddGpu(cards.IndexOf(gpu),engine,pid,value);
+        }
     }
     static string Rate(double perSec)
     {
@@ -133,6 +148,14 @@ sealed class Sensors : IDisposable
     {
         var rows=new List<Row>();
         bool ok=pdh.Collect();
+        if(processes!=null) {
+            processes.Begin();
+            if(ok) {
+                pdh.Each(pdh.ids,processes.AddId);
+                pdh.Each(pdh.cpuByProcess,processes.AddCpu);
+                pdh.Each(pdh.ramByProcess,processes.AddRam);
+            }
+        }
         double mhz=ok ? pdh.Single(pdh.mhz) : double.NaN;
         double perf=ok ? pdh.Single(pdh.perf) : double.NaN;
         if(perf>0 && baseMHz>0) mhz=baseMHz*perf/100.0;

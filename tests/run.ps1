@@ -12,7 +12,9 @@ try {
     & $test $fixture
     if ($LASTEXITCODE -ne 0) {throw 'Tests failed'}
     $display = Join-Path $work 'DisplayTest.exe'
-    & $compiler /nologo /unsafe /platform:x64 /codepage:65001 "/out:$display" "$root\src\Artwork.cs" "$root\src\Display.cs" "$root\src\Sensors.cs" "$root\src\Counters.cs" "$root\src\Gpu.cs" "$PSScriptRoot\DisplayTest.cs"
+    $sources = 'Artwork','Display','Sensors','Counters','Gpu','Replay','Playback','ReplayArt' |
+        ForEach-Object {Join-Path $root "src\$_.cs"}
+    & $compiler /nologo /unsafe /platform:x64 /codepage:65001 "/out:$display" $sources "$PSScriptRoot\DisplayTest.cs" "$PSScriptRoot\ReplayTest.cs"
     if ($LASTEXITCODE -ne 0) {throw 'Display test compilation failed'}
     & $display
     if ($LASTEXITCODE -ne 0) {throw 'Display tests failed'}

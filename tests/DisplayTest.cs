@@ -77,5 +77,6 @@ class DisplayTest {
                 Check(single.Height>0 && single.Width>0,"single row "+m);
         }
         Console.WriteLine(checks+" display checks passed.");
+        ReplayTest.Run(args);
     }
 }

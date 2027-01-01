@@ -11,7 +11,7 @@ static class Artwork
         Color.FromArgb(98,214,255), Color.FromArgb(148,164,255), Color.FromArgb(200,158,255),
         Color.FromArgb(92,225,182), Color.FromArgb(255,199,119)
     };
-    static GraphicsPath Round(float x,float y,float width,float height,float r)
+    internal static GraphicsPath Round(float x,float y,float width,float height,float r)
     {
         var path = new GraphicsPath();
         float d=r*2;
@@ -19,7 +19,7 @@ static class Artwork
         path.AddArc(x+width-d,y+height-d,d,d,0,90); path.AddArc(x,y+height-d,d,d,90,90);
         path.CloseFigure(); return path;
     }
-    static void Symbol(Graphics g,Kind kind,Color color,float x,float y,float weight)
+    internal static void Symbol(Graphics g,Kind kind,Color color,float x,float y,float weight)
     {
         var state=g.Save();
         g.TranslateTransform(x,y);
