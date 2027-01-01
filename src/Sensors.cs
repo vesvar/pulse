@@ -11,13 +11,26 @@ enum Kind { Cpu, Ram, Gpu, Disk, Net }
 sealed class Row
 {
     public readonly Kind Type;
-    public readonly string Name, Detail, Value;
+    public readonly string Name, Detail, Value, Key;
+    public readonly int Index;
     public readonly double Load;
-    public Row(Kind type, string name, string detail, double load, string value = null)
+    public Row(Kind type, string name, string detail, double load, string value = null, int index = 0)
     {
         Type=type; Name=name; Detail=detail;
+        Index=index;
+        Key=type==Kind.Disk || type==Kind.Gpu ? type+"_"+index : type.ToString();
         Load=Math.Max(0,Math.Min(100,load));
         Value=value ?? (double.IsNaN(Load) ? "—" : Load.ToString("0")+"%");
+    }
+    public string Caption(bool privateMode) {
+        if(!privateMode) return Name;
+        if(Type==Kind.Gpu) return "ГП "+(Index+1);
+        if(Type==Kind.Disk) return "Диск "+(Index+1);
+        if(Type==Kind.Net) return "Сеть";
+        return Name;
+    }
+    public string Info(bool privateMode) {
+        return privateMode && Type==Kind.Ram ? "" : Detail;
     }
     public override string ToString() { return Name+"   "+Detail+"   "+Value; }
 }
@@ -131,11 +144,12 @@ sealed class Sensors : IDisposable
         }
         foreach(var g in cards) g.Engines.Clear();
         if(ok) pdh.Each(pdh.engines,AddEngine);
-        foreach(var g in cards) {
+        for(int i=0;i<cards.Count;i++) {
+            var g=cards[i];
             g.Update();
             string info=g.Clock>0 ? GHz(g.Clock) : "";
             if(g.Temp>0) info+=(info.Length>0?"  ·  ":"")+g.Temp+"°C";
-            rows.Add(new Row(Kind.Gpu,g.Name,info,g.Engines.Count>0 ? g.Engines.Values.Max() : double.NaN));
+            rows.Add(new Row(Kind.Gpu,g.Name,info,g.Engines.Count>0 ? g.Engines.Values.Max() : double.NaN,index:i));
         }
         var diskLoad=new SortedDictionary<string,double>();
         var diskRate=new Dictionary<string,double>();
@@ -146,9 +160,11 @@ sealed class Sensors : IDisposable
         foreach(var disk in diskLoad) {
             string key=disk.Key;
             int space=key.IndexOf(' ');
+            int index;
+            if(!int.TryParse(space<0 ? key : key.Substring(0,space),out index)) continue;
             string volumes=space<0 ? key : key.Substring(space+1).Trim();
             double rate;
-            rows.Add(new Row(Kind.Disk,"Диск "+volumes,diskRate.TryGetValue(key,out rate) ? Rate(rate) : "",disk.Value));
+            rows.Add(new Row(Kind.Disk,"Диск "+volumes,diskRate.TryGetValue(key,out rate) ? Rate(rate) : "",disk.Value,index:index));
         }
         rows.Add(Network());
         return rows;

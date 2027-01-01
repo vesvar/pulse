@@ -45,7 +45,7 @@ jobs:
           if ($items.Count -eq 0) { throw 'Enter at least one change.' }
           $items | ForEach-Object { "- $_" } | Set-Content release-notes.txt -Encoding utf8
 
-      - name: Test updater
+      - name: Test updater and widget layouts
         run: ./tests/run.ps1
 
       - name: Build Windows x64 release

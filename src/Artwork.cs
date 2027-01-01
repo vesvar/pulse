@@ -82,11 +82,59 @@ static class Artwork
             g.DrawString(s,font,brush,box,f);
         }
     }
-    public static Bitmap Render(List<Row> rows,float scale,int opacity)
+    public static Size Measure(List<Row> rows,ViewMode mode) {
+        int height=14;
+        foreach(var row in rows) height+=RowHeight(row,mode);
+        return new Size(mode==ViewMode.Compact ? 222 : 294,height);
+    }
+    static int RowHeight(Row row,ViewMode mode) {
+        if(mode==ViewMode.Compact) return 23;
+        if(row.Type==Kind.Net) return 24;
+        return mode==ViewMode.History ? 46 : 30;
+    }
+    static void Bar(Graphics g,float left,float right,int y,Row row,Color accent,bool shadow,bool small)
     {
-        const int W=294;
-        int H=14;
-        foreach(var r in rows) H+=r.Type==Kind.Net ? 24 : 30;
+        float weight=small ? 3f : 2f;
+        using(var edge=new Pen(Color.FromArgb(110,0,0,0),weight+1.5f))
+        using(var track=new Pen(Color.FromArgb(80,224,234,255),weight))
+        using(var fill=new Pen(accent,weight)) {
+            edge.StartCap=edge.EndCap=LineCap.Round;
+            track.StartCap=track.EndCap=fill.StartCap=fill.EndCap=LineCap.Round;
+            if(shadow) g.DrawLine(edge,left,y,right,y);
+            g.DrawLine(track,left,y,right,y);
+            if(row.Load>0) g.DrawLine(fill,left,y,left+(right-left)*(float)(row.Load/100),y);
+        }
+    }
+    static void Graph(Graphics g,int y,Row row,Color accent,bool shadow,LoadHistory history)
+    {
+        var area=new RectangleF(35,y+11,247,18);
+        var points=history.Points(row,area);
+        using(var baseline=new Pen(Color.FromArgb(65,218,234,251),1))
+            g.DrawLine(baseline,area.Left,area.Bottom,area.Right,area.Bottom);
+        if(points.Length==0) return;
+        var last=points[points.Length-1];
+        if(points.Length>1) {
+            using(var path=new GraphicsPath())
+            using(var fill=new LinearGradientBrush(area,Color.FromArgb(106,accent),Color.FromArgb(13,accent),90f))
+            using(var line=new Pen(accent,1.6f))
+            using(var edge=new Pen(Color.FromArgb(135,0,0,0),3.3f)) {
+                path.AddLines(points);
+                path.AddLine(last.X,area.Bottom,points[0].X,area.Bottom);
+                path.CloseFigure();
+                g.FillPath(fill,path);
+                line.LineJoin=edge.LineJoin=LineJoin.Round;
+                if(shadow) g.DrawLines(edge,points);
+                g.DrawLines(line,points);
+            }
+        }
+        using(var marker=new SolidBrush(accent))
+            g.FillEllipse(marker,last.X-2.2f,last.Y-2.2f,4.4f,4.4f);
+    }
+    public static Bitmap Render(List<Row> rows,float scale,int opacity,DisplayOptions display,LoadHistory history)
+    {
+        var size=Measure(rows,display.Mode);
+        int W=size.Width,H=size.Height;
+        bool compact=display.Mode==ViewMode.Compact;
         var bmp=new Bitmap((int)Math.Ceiling(W*scale),(int)Math.Ceiling(H*scale),PixelFormat.Format32bppPArgb);
         using(var g=Graphics.FromImage(bmp))
         using(var label=new Font("Segoe UI",13f,FontStyle.Bold,GraphicsUnit.Pixel))
@@ -104,30 +152,30 @@ static class Artwork
             }
             Color muted=Color.FromArgb(234,241,252);
             bool shadow=opacity<50;
-            int y=19;
+            int y=compact ? 18 : 19;
             foreach(var r in rows) {
                 Color accent=accents[(int)r.Type];
                 bool net=r.Type==Kind.Net;
                 if(shadow) Symbol(g,r.Type,Color.FromArgb(165,0,0,0),10,y-8,3f);
                 Symbol(g,r.Type,accent,10,y-8,1.55f);
-                Text(g,r.Name,label,Color.White,34,y,net ? 54 : 89,false,shadow);
-                if(net) {
+                if(!compact || !net)
+                    Text(g,r.Caption(display.PrivateMode),label,Color.White,34,y,net ? 54 : 89,false,shadow);
+                if(compact && net) {
+                    Text(g,r.Detail,detail,muted,31,y,89,false,shadow);
+                    Text(g,r.Value,detail,muted,121,y,91,true,shadow);
+                } else if(compact) {
+                    Bar(g,128,165,y,r,accent,shadow,true);
+                    Text(g,r.Value,number,Color.White,167,y,45,true,shadow);
+                } else if(net) {
                     Text(g,r.Detail,detail,muted,87,y,95,true,shadow);
                     Text(g,r.Value,detail,muted,186,y,98,true,shadow);
                 } else {
-                    Text(g,r.Detail,detail,muted,123,y,112,true,shadow);
+                    Text(g,r.Info(display.PrivateMode),detail,muted,123,y,112,true,shadow);
                     Text(g,r.Value,number,Color.White,236,y,48,true,shadow);
-                    using(var edge=new Pen(Color.FromArgb(95,0,0,0),3))
-                    using(var track=new Pen(Color.FromArgb(80,224,234,255),2))
-                    using(var fill=new Pen(accent,2)) {
-                        edge.StartCap=edge.EndCap=LineCap.Round;
-                        track.StartCap=track.EndCap=fill.StartCap=fill.EndCap=LineCap.Round;
-                        if(shadow) g.DrawLine(edge,35,y+12,283,y+12);
-                        g.DrawLine(track,35,y+12,283,y+12);
-                        if(r.Load>0) g.DrawLine(fill,35,y+12,35+(float)r.Load*2.48f,y+12);
-                    }
+                    if(display.Mode==ViewMode.History) Graph(g,y,r,accent,shadow,history);
+                    else Bar(g,35,283,y+12,r,accent,shadow,false);
                 }
-                y+=30;
+                y+=RowHeight(r,display.Mode);
             }
         }
         return bmp;

@@ -7,6 +7,7 @@ using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
 using System.Reflection;
+using System.Linq;
 using Microsoft.Win32;
 
 [assembly: AssemblyTitle("Pulse")]
@@ -15,6 +16,7 @@ using Microsoft.Win32;
 [assembly: AssemblyProduct("Pulse")]
 [assembly: AssemblyCopyright("© 2026 Vesvar")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
+[assembly: DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
 
 sealed class Overlay : Form
 {
@@ -54,7 +56,7 @@ sealed class Overlay : Form
         base.WndProc(ref m);
     }
     protected override void OnPaintBackground(PaintEventArgs e) {}
-    public void Present(List<Row> rows,int corner,int opacity,int zoom,string device)
+    public void Present(List<Row> rows,int corner,int opacity,int zoom,string device,DisplayOptions display,LoadHistory history)
     {
         Screen screen=Array.Find(Screen.AllScreens,s=>s.DeviceName==device) ?? Screen.PrimaryScreen;
         Rectangle area=screen.WorkingArea;
@@ -62,8 +64,9 @@ sealed class Overlay : Form
         var monitor=MonitorFromPoint(new Point(area.Left+1,area.Top+1),2);
         float dpi=GetDpiForMonitor(monitor,0,out dx,out dy)==0 ? dx/96f : 1f;
         int pad=(int)Math.Round(dpi*16);
-        float scale=Math.Min(dpi*zoom/100f,Math.Min((area.Width-2*pad)/294f,(area.Height-2*pad)/(rows.Count*30f+8)));
-        using(var b=Artwork.Render(rows,Math.Max(0.25f,scale),opacity)) {
+        var layout=Artwork.Measure(rows,display.Mode);
+        float scale=Math.Min(dpi*zoom/100f,Math.Min((area.Width-2*pad)/(float)layout.Width,(area.Height-2*pad)/(float)layout.Height));
+        using(var b=Artwork.Render(rows,Math.Max(0.25f,scale),opacity,display,history)) {
             var pos=new Point((corner&1)!=0 ? area.Left+pad : area.Right-pad-b.Width,
                               (corner&2)!=0 ? area.Top+pad : area.Bottom-pad-b.Height);
             var zero=new Point();
@@ -93,6 +96,9 @@ sealed partial class Pulse : ApplicationContext
     readonly Icon icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
     readonly string config=Path.ChangeExtension(Application.ExecutablePath,".ini");
     readonly string[] corners={"Справа внизу","Слева внизу","Справа вверху","Слева вверху"};
+    readonly DisplayOptions display=new DisplayOptions();
+    readonly LoadHistory history=new LoadHistory();
+    readonly System.Diagnostics.Stopwatch clock=System.Diagnostics.Stopwatch.StartNew();
     int corner=0, opacity=0, zoom=100, interval=1000;
     string monitor="";
     bool hidden;
@@ -106,6 +112,7 @@ sealed partial class Pulse : ApplicationContext
                 string[] x=line.Split('=');
                 if(x.Length!=2) continue;
                 if(x[0]=="Screen") monitor=x[1];
+                display.Read(x[0],x[1]);
                 int n;
                 if(!int.TryParse(x[1],out n)) continue;
                 if(x[0]=="Corner" && n>=0 && n<=3) corner=n;
@@ -118,15 +125,24 @@ sealed partial class Pulse : ApplicationContext
     }
     void Save() {
         try {
-            File.WriteAllLines(config,new[]{"Corner="+corner,"Opacity="+opacity,"Scale="+zoom,"Refresh="+interval,"Screen="+monitor,"CheckUpdates="+(notifyUpdates ? "1" : "0")});
+            var settings=new[]{"Corner="+corner,"Opacity="+opacity,"Scale="+zoom,"Refresh="+interval,"Screen="+monitor,"CheckUpdates="+(notifyUpdates ? "1" : "0")};
+            File.WriteAllLines(config,settings.Concat(display.Write()));
         } catch(IOException) {} catch(UnauthorizedAccessException) {}
         Repaint();
     }
     void Repaint() {
         if(hidden) window.Hide();
-        else if(!checkingAtLaunch && rows!=null) window.Present(rows,corner,opacity,zoom,monitor);
+        else if(!checkingAtLaunch && rows!=null) {
+            var active=rows.Where(display.IsVisible).ToList();
+            if(active.Count==0) window.Hide();
+            else window.Present(active,corner,opacity,zoom,monitor,display,history);
+        }
     }
-    void Toggle() {hidden=!hidden; Repaint();}
+    void Toggle() {
+        hidden=!hidden;
+        if(hidden) history.Clear();
+        Repaint();
+    }
     const string RunKey=@"Software\Microsoft\Windows\CurrentVersion\Run";
     const string RunName="Pulse";
     static readonly string RunCommand="\""+Application.ExecutablePath+"\"";
@@ -154,9 +170,46 @@ sealed partial class Pulse : ApplicationContext
         item.Click+=delegate {select(); Save();};
         parent.DropDownItems.Add(item);
     }
+    void DisplayMenu() {
+        var style=Group("Вид виджета");
+        Choice(style,"Обычный",display.Mode==ViewMode.Classic,()=>display.Mode=ViewMode.Classic);
+        Choice(style,"Компактный",display.Mode==ViewMode.Compact,()=>display.Mode=ViewMode.Compact);
+        Choice(style,"Графики за минуту",display.Mode==ViewMode.History,()=>display.Mode=ViewMode.History);
+        var options=Group("Показатели");
+        options.Enabled=rows!=null;
+        if(rows!=null) {
+            var listed=rows;
+            var boxes=new List<ToolStripMenuItem>();
+            Action refresh=delegate {
+                int count=listed.Count(display.IsVisible);
+                for(int i=0;i<listed.Count;i++) {
+                    boxes[i].Checked=display.IsVisible(listed[i]);
+                    boxes[i].Enabled=!boxes[i].Checked || count>1;
+                }
+            };
+            foreach(var row in listed) {
+                string caption=row.Caption(display.PrivateMode).Replace("&","&&");
+                var box=new ToolStripMenuItem(caption);
+                box.Click+=delegate { if(display.Toggle(rows,row)) Save(); refresh(); };
+                boxes.Add(box);
+                options.DropDownItems.Add(box);
+            }
+            options.DropDownItems.Add(new ToolStripSeparator());
+            options.DropDownItems.Add("Показать все",null,delegate { display.ShowAll(); Save(); refresh(); });
+            options.DropDown.Closing+=delegate(object sender,ToolStripDropDownClosingEventArgs e) {
+                if(e.CloseReason==ToolStripDropDownCloseReason.ItemClicked) e.Cancel=true;
+            };
+            refresh();
+        }
+        var privacy=Group("Режим для стрима");
+        privacy.Checked=display.PrivateMode;
+        privacy.Click+=delegate {display.PrivateMode=!display.PrivateMode; Save();};
+    }
     void BuildMenu() {
         while(menu.Items.Count>0) menu.Items[0].Dispose();
         Group(hidden ? "Показать виджет" : "Скрыть виджет").Click+=delegate {Toggle();};
+        menu.Items.Add(new ToolStripSeparator());
+        DisplayMenu();
         menu.Items.Add(new ToolStripSeparator());
         var position=Group("Угол экрана");
         for(int i=0;i<4;i++) {int n=i; Choice(position,corners[n],n==corner,()=>corner=n);}
@@ -206,6 +259,7 @@ sealed partial class Pulse : ApplicationContext
             timer.Interval=interval;
             if(hidden) return;
             rows=sensors.Sample();
+            history.Record(rows,clock.Elapsed.TotalSeconds);
             Repaint();
         };
         timer.Start();
